@@ -24,6 +24,7 @@ jobs:
         run: |
           mkdir -p www/vendor
           mv index.html www/index.html
+          sed -i 's|<title>ورد الجروب</title>|<title>Wird</title>|; s|<h1>ورد الجروب 📖</h1>|<h1>Wird</h1>|' www/index.html
           cat > package.json <<'JSON'
           {
             "name": "wird-group",
@@ -41,7 +42,7 @@ jobs:
           cat > capacitor.config.json <<'JSON'
           {
             "appId": "com.wird.group",
-            "appName": "ورد الجروب",
+            "appName": "Wird",
             "webDir": "www",
             "server": { "androidScheme": "https" }
           }
@@ -59,6 +60,7 @@ jobs:
           python -m pip install --quiet pillow
           python - <<'PY'
           from PIL import Image, ImageDraw
+          import os
           G=(31,122,87,255);W=(255,255,255,255);Y=(227,179,65,255)
           def glyph(d,ox,oy,s):
               P=lambda x,y:(ox+x*s,oy+y*s)
@@ -66,12 +68,26 @@ jobs:
               d.polygon([P(.5,.4),P(.92,.28),P(.92,.88),P(.5,1)],fill=W)
               d.line([P(.5,.4),P(.5,1)],fill=G,width=max(2,int(s*.025)))
               r=s*.09;cx,cy=P(.5,.1);d.ellipse([cx-r,cy-r,cx+r,cy+r],fill=Y)
-          def make(S,k):
+          def default(S,k):
               N=S*4;im=Image.new('RGBA',(N,N),(0,0,0,0));d=ImageDraw.Draw(im)
               if k=='sq':d.rounded_rectangle([0,0,N-1,N-1],radius=int(N*.22),fill=G)
               elif k=='rd':d.ellipse([0,0,N-1,N-1],fill=G)
               s=N*(.5 if k=='fg' else .52);glyph(d,(N-s)/2,(N-s)/2,s)
               return im.resize((S,S),Image.LANCZOS)
+          src=None
+          if os.path.exists('icon.png'):
+              src=Image.open('icon.png').convert('RGBA')
+              w,h=src.size;t=min(w,h)
+              src=src.crop(((w-t)//2,(h-t)//2,(w+t)//2,(h+t)//2))
+          def custom(S,k):
+              im=src.resize((S,S),Image.LANCZOS)
+              if k=='fg':return im
+              N=S*4;m=Image.new('L',(N,N),0);d=ImageDraw.Draw(m)
+              if k=='rd':d.ellipse([0,0,N-1,N-1],fill=255)
+              else:d.rounded_rectangle([0,0,N-1,N-1],radius=int(N*.22),fill=255)
+              out=Image.new('RGBA',(S,S),(0,0,0,0));out.paste(im,(0,0),m.resize((S,S),Image.LANCZOS))
+              return out
+          make=custom if src else default
           for n,m in {'mdpi':1,'hdpi':1.5,'xhdpi':2,'xxhdpi':3,'xxxhdpi':4}.items():
               p='android/app/src/main/res/mipmap-'+n
               make(int(48*m),'sq').save(p+'/ic_launcher.png')
@@ -86,6 +102,11 @@ jobs:
       - name: Accept Android SDK licenses
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Keep the same signing key between builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Build APK
         working-directory: android
         run: |
@@ -97,4 +118,4 @@ jobs:
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk wird.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest wird.apk --title "ورد الجروب" --notes "أحدث نسخة من التطبيق" --target "$GITHUB_SHA"
+          gh release create latest wird.apk --title "Wird" --notes "أحدث نسخة من التطبيق" --target "$GITHUB_SHA"
