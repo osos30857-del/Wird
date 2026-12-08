@@ -1,1 +1,100 @@
-
+name: Build Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create project files
+        run: |
+          mkdir -p www/vendor
+          mv index.html www/index.html
+          cat > package.json <<'JSON'
+          {
+            "name": "wird-group",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^9.1.1",
+              "@capacitor/cli": "^9.1.1",
+              "@capacitor/core": "^9.1.1",
+              "@capacitor/local-notifications": "^9.0.0",
+              "firebase": "10.14.1"
+            }
+          }
+          JSON
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.wird.group",
+            "appName": "ورد الجروب",
+            "webDir": "www",
+            "server": { "androidScheme": "https" }
+          }
+          JSON
+      - name: Install packages
+        run: npm install --no-audit --no-fund
+      - name: Copy Firebase files and font
+        run: |
+          cp node_modules/firebase/firebase-app-compat.js node_modules/firebase/firebase-auth-compat.js node_modules/firebase/firebase-firestore-compat.js www/vendor/
+          curl -sL -o www/AmiriQuran-Regular.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/amiriquran/AmiriQuran-Regular.ttf
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Icons and permissions
+        run: |
+          python -m pip install --quiet pillow
+          python - <<'PY'
+          from PIL import Image, ImageDraw
+          G=(31,122,87,255);W=(255,255,255,255);Y=(227,179,65,255)
+          def glyph(d,ox,oy,s):
+              P=lambda x,y:(ox+x*s,oy+y*s)
+              d.polygon([P(.5,.4),P(.08,.28),P(.08,.88),P(.5,1)],fill=W)
+              d.polygon([P(.5,.4),P(.92,.28),P(.92,.88),P(.5,1)],fill=W)
+              d.line([P(.5,.4),P(.5,1)],fill=G,width=max(2,int(s*.025)))
+              r=s*.09;cx,cy=P(.5,.1);d.ellipse([cx-r,cy-r,cx+r,cy+r],fill=Y)
+          def make(S,k):
+              N=S*4;im=Image.new('RGBA',(N,N),(0,0,0,0));d=ImageDraw.Draw(im)
+              if k=='sq':d.rounded_rectangle([0,0,N-1,N-1],radius=int(N*.22),fill=G)
+              elif k=='rd':d.ellipse([0,0,N-1,N-1],fill=G)
+              s=N*(.5 if k=='fg' else .52);glyph(d,(N-s)/2,(N-s)/2,s)
+              return im.resize((S,S),Image.LANCZOS)
+          for n,m in {'mdpi':1,'hdpi':1.5,'xhdpi':2,'xxhdpi':3,'xxxhdpi':4}.items():
+              p='android/app/src/main/res/mipmap-'+n
+              make(int(48*m),'sq').save(p+'/ic_launcher.png')
+              make(int(48*m),'rd').save(p+'/ic_launcher_round.png')
+              make(int(108*m),'fg').save(p+'/ic_launcher_foreground.png')
+          PY
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|</manifest>|    <uses-permission android:name="android.permission.VIBRATE"/>\n</manifest>|' "$M"
+          sed -i 's|#FFFFFF|#1F7A57|' android/app/src/main/res/values/ic_launcher_background.xml
+      - name: Sync web files
+        run: npx cap sync android
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk wird.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest wird.apk --title "ورد الجروب" --notes "أحدث نسخة من التطبيق" --target "$GITHUB_SHA"
